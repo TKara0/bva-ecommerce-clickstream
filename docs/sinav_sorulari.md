@@ -56,8 +56,8 @@ E) Nested Loop Join
 
 ## Öğrenci 4 – Model
 
-**S7.** Oturumların yalnızca %3'ünün satın almayla bittiği veride bir model %84,7 accuracy elde etmiştir. Her oturuma
-"satın almaz" diyen ve hiçbir şey öğrenmeyen bir tahmin ise %96,9 accuracy almaktadır. Bu durum için hangisi doğrudur?
+**S7.** Oturumların yalnızca %3'ünün satın almayla bittiği veride bir model %84,8 accuracy elde etmiştir. Her oturuma
+"satın almaz" diyen ve hiçbir şey öğrenmeyen bir tahmin ise %97,0 accuracy almaktadır. Bu durum için hangisi doğrudur?
 A) Hiçbir şey öğrenmeyen tahmin daha iyidir, çünkü accuracy değeri daha yüksektir
 B) Model aşırı öğrenmiştir (overfitting), daha az veriyle eğitilmelidir
 **C) Sınıflar dengesiz olduğu için accuracy yanıltıcıdır; azınlık sınıfı ölçen AUC-PR, recall ve precision kullanılmalıdır**

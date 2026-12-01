@@ -508,8 +508,9 @@ göstermez. Önerilerin etkisi A/B testiyle doğrulanmalıdır.
 
 **Oturum bazlı satın alma olasılığı** (ikili sınıflandırma) seçildi. Soru: *"Bir oturum, kullanıcı henüz satın
 almadan önceki davranışına bakılarak satın almaya dönüşecek mi?"* Hedef, Öğrenci 2'nin oturum tablosundaki
-`reached_purchase` (0/1). Model Spark MLlib `Pipeline` ile kuruldu. Girdi Öğrenci 2'nin
-`data/processed/sessions/{100k,1m,5m}/sessions.parquet` tablosu ve Öğrenci 1'in olay örneklemleri.
+`reached_purchase` (0/1). Modeller Spark MLlib `Pipeline` ile kuruldu ve **5-fold çapraz doğrulama** ile
+değerlendirildi. Girdi Öğrenci 2'nin `data/processed/sessions/{100k,1m,5m}/sessions.parquet` tablosu ve
+Öğrenci 1'in olay örneklemleri.
 
 ```mermaid
 flowchart LR
@@ -519,10 +520,12 @@ flowchart LR
     S --> J[JOIN<br/>user_session + user_id]
     P --> J
     H --> J
-    J --> X[Train %80 / Test %20<br/>seed=42, sınıf ağırlığı]
+    J --> X[5-fold: her oturuma 0-4 parça no<br/>seed=42, sınıf ağırlığı]
     X --> LR[LogisticRegression]
+    X --> SVM[LinearSVC]
+    X --> RF[RandomForest]
     X --> GBT[GBTClassifier]
-    LR & GBT --> M[AUC-ROC, AUC-PR,<br/>precision, recall, F1]
+    LR & SVM & RF & GBT --> M[5 turun ortalaması ± sapma<br/>AUC-ROC, AUC-PR, karışıklık matrisi]
     GBT --> I[Özellik önemi]
 ```
 
@@ -531,7 +534,8 @@ flowchart LR
 ```bash
 python -m src.ogrenci2.sessions                        # oturum tabloları yoksa önce bunlar
 python -m src.ogrenci4.model                           # sadece 100k
-python -m src.ogrenci4.model --sizes 100k 1m 5m        # raporlanan sonuçlar
+python -m src.ogrenci4.model --sizes 100k 1m 5m        # raporlanan sonuçlar (5m ~13 dk)
+python -m src.ogrenci4.ayar_secimi --size 5m           # RF ve SVM ayar seçimi (~18 dk)
 ```
 
 Oturum tablosu bulunamazsa kod aynı kolon adlarıyla geçici bir oturum tablosu üretir (`features.build_tmp_sessions`).
@@ -569,79 +573,134 @@ Sızıntı, modelin tahmin anında elinde olmayacak bir bilgiyi, yani cevabı, e
 | | `prev_cart_no_buy_sessions` | Daha önce sepete ekleyip almadığı oturum sayısı |
 | | `hours_since_prev` | Önceki oturumun bitişinden bu yana geçen saat (yoksa 9999) |
 
-### Model ve değerlendirme kuralları
+### Modeller
 
-- **Modeller.** `VectorAssembler → StandardScaler → LogisticRegression` (baseline, `regParam=0.01`) ve
-  `VectorAssembler → GBTClassifier` (`maxIter=50`, `maxDepth=5`). Train/test %80/%20, `seed=42`.
-- **Sınıf dengesizliği.** Satın alan oturum yaklaşık %3. `weightCol` ile iki sınıfın toplam ağırlığı eşitlendi
-  (pozitif ağırlık yaklaşık 16, negatif yaklaşık 0,5). Ağırlık olmasa model her oturuma "almaz" deyip %97 accuracy alır.
+Dört model, birbirinden farklı çalıştıkları için seçildi: ikisi doğrusal, ikisi ağaç tabanlı.
+
+| Model | Nasıl çalışır | Ayar |
+|---|---|---|
+| `LogisticRegression` | Özelliklerin ağırlıklı toplamı → olasılık. Baseline. | `regParam=0.01`, `StandardScaler` |
+| `LinearSVC` (SVM) | İki sınıfı en geniş boşlukla (margin) ayıran doğrusal sınır. Olasılık değil, sınıra uzaklık verir. | `regParam=0.001`, `StandardScaler` |
+| `RandomForestClassifier` | 100 ağaç **bağımsız** kurulur; her biri verinin ve özelliklerin rastgele bir alt kümesini görür, oylama yapılır (bagging). | `numTrees=100`, `maxDepth=12` |
+| `GBTClassifier` | 50 küçük ağaç **sırayla** kurulur; her ağaç öncekilerin hatasını düzeltir (boosting). | `maxIter=50`, `maxDepth=5` |
+
+RF ve SVM ayarları `ayar_secimi.py` ile Spark MLlib `CrossValidator` kullanılarak, değerlendirmedeki aynı 5 parça
+üzerinde (`foldCol`) seçildi ([sonuçlar](reports/ogrenci4/ayar_secimi.csv)). 5m'de RF derinlik 8 → AUC-PR 0,275,
+derinlik 12 → **0,298**. SVM `regParam` 0,001 / 0,01 / 0,1 → **0,192** / 0,191 / 0,187.
+
+### Değerlendirme kuralları
+
+- **5-fold çapraz doğrulama.** Her oturuma `floor(rand(seed=42) × 5)` ile 0–4 arası bir parça numarası verilir.
+  5 turun her birinde bir parça test, kalan dört parça (%80) eğitim olur. Her oturum tam bir kez testte yer alır.
+  AUC-ROC ve AUC-PR 5 turun **ortalaması ± standart sapması**. Karışıklık matrisi 5 turun **toplamı**, yani bütün
+  oturumları kapsıyor. ROC/PR eğrileri her oturumun kendi test turundaki puanı birleştirilerek çizildi.
+- **Kullanıcı bazlı kontrol.** Parça numarası oturuma rastgele verildiği için aynı kullanıcının bir oturumu eğitimde,
+  diğeri testte olabilir. Bunun sonucu şişirip şişirmediğini görmek için GBT bir de parçalar
+  `hash(user_id) mod 5` ile atanarak çalıştırıldı (test kullanıcıları eğitimde hiç yok).
+- **Sınıf dengesizliği.** Satın alan oturum yaklaşık %3. Her turda eğitim parçasında `weightCol` ile iki sınıfın toplam
+  ağırlığı eşitlendi (pozitif ağırlık yaklaşık 16, negatif yaklaşık 0,5). Ağırlık olmasa model her oturuma "almaz"
+  deyip %97 accuracy alır.
 - **Metrikler.** AUC-ROC ve AUC-PR Spark `BinaryClassificationEvaluator` ile, precision/recall/F1 pozitif sınıf için
   0,5 eşiğinde karışıklık matrisinden hesaplandı. Accuracy yanıltıcı olduğu için "hep 0 de" tahmininin accuracy'si
   (`hep0_accuracy`) yanına yazıldı. AUC-PR'ın rastgele model değeri pozitif oran olan yaklaşık 0,03.
-- **Süre**, `Pipeline.fit` süresidir (tek çalıştırma). Tablo hazırlama süresi ayrıca `tablo_hazirlama_sn` kolonunda.
+- **Süre**, bir turdaki `Pipeline.fit` süresinin 5 turluk ortalamasıdır. Tablo hazırlama süresi `tablo_hazirlama_sn`.
 
 ### Çıktılar
 
-- [Model metrikleri](reports/ogrenci4/model_metrikleri.csv) (boyut, model, AUC-ROC, AUC-PR, precision, recall, F1,
-  karışıklık matrisi, eğitim süresi)
+- [Model metrikleri](reports/ogrenci4/model_metrikleri.csv): boyut, model, AUC-ROC/AUC-PR ortalaması ve sapması,
+  precision, recall, F1, toplam karışıklık matrisi, eğitim süresi
+- [Tur sonuçları](reports/ogrenci4/fold_sonuclari.csv): her modelin her turdaki skoru (ziyaret ve kullanıcı bazlı bölme)
+- [Eşik analizi](reports/ogrenci4/esik_analizi.csv): eşik 0,5–0,95 için precision/recall
+- [Ayar seçimi](reports/ogrenci4/ayar_secimi.csv)
 - [Özellik önemi](reports/ogrenci4/ozellik_onemi.csv) ve [grafiği](reports/ogrenci4/ozellik_onemi.png)
 - [ROC ve precision-recall eğrileri](reports/ogrenci4/roc_pr_egrisi.png) ([eğri noktaları](reports/ogrenci4/egri_noktalari.csv))
 - [Boyuta göre eğitim süresi ve AUC](reports/ogrenci4/egitim_suresi.png)
 
 ### Sonuçlar
 
-| Örneklem | Model | AUC-ROC | AUC-PR | Precision | Recall | F1 | Eğitim (sn) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| 100k | LogisticRegression | 0,891 | 0,147 | 0,147 | 0,685 | 0,243 | 3,6 |
-| 100k | GBT | 0,906 | 0,200 | 0,150 | 0,782 | 0,252 | 13,9 |
-| 1m | LogisticRegression | 0,906 | 0,187 | 0,173 | 0,699 | 0,277 | 2,5 |
-| 1m | GBT | 0,941 | 0,299 | 0,160 | 0,920 | 0,273 | 16,4 |
-| 5m | LogisticRegression | 0,903 | 0,191 | 0,183 | 0,701 | 0,290 | 4,8 |
-| 5m | **GBT** | **0,944** | **0,312** | 0,160 | **0,940** | 0,273 | 25,3 |
-| 5m | LR_sizintili (gösterim) | 0,997 | 0,907 | 0,770 | 0,922 | 0,839 | 3,3 |
+5m, 5-fold (1.161.929 oturum, her tur ~232 bin test oturumu):
+
+| Model | AUC-ROC | AUC-PR | Precision | Recall | F1 | Eğitim (sn/tur) |
+|---|---:|---:|---:|---:|---:|---:|
+| LogisticRegression | 0,905 ± 0,002 | 0,191 ± 0,006 | 0,182 | 0,706 | 0,289 | 3,6 |
+| SVM (LinearSVC) | 0,915 ± 0,001 | 0,192 ± 0,005 | 0,177 | 0,746 | 0,286 | 23,4 |
+| RandomForest | 0,944 ± 0,001 | 0,296 ± 0,006 | 0,170 | 0,925 | 0,287 | 94,4 |
+| **GBT** | **0,945 ± 0,001** | **0,314 ± 0,007** | 0,160 | **0,941** | 0,273 | 33,2 |
+| GBT, kullanıcı bazlı 5-fold | 0,945 ± 0,002 | 0,312 ± 0,008 | | | | |
+| LR_sizintili (gösterim) | 0,997 ± 0,000 | 0,904 ± 0,005 | 0,769 | 0,923 | 0,839 | 3,6 |
+
+Boyutlara göre AUC-ROC / AUC-PR (5-fold ortalaması):
+
+| Model | 100k | 1m | 5m |
+|---|---|---|---|
+| LogisticRegression | 0,904 / 0,178 | 0,906 / 0,188 | 0,905 / 0,191 |
+| SVM (LinearSVC) | 0,915 / 0,187 | 0,917 / 0,192 | 0,915 / 0,192 |
+| RandomForest | 0,933 / 0,255 | 0,940 / 0,277 | 0,944 / 0,296 |
+| GBT | 0,922 / 0,242 | 0,943 / 0,310 | 0,945 / 0,314 |
 
 Oturum sayıları (öneki boş olanlar dahil) üç boyutta da Öğrenci 2'nin tablosuyla aynı: 24.497 / 235.059 / 1.166.225.
 Modele giren oturumlar sırasıyla 24.406 / 234.174 / 1.161.929. Satın alan oturum oranı %3,0.
 
-- **GBT, Logistic Regression'dan iyi.** 5m'de AUC-PR 0,31'e karşı 0,19. GBT, "sepete ekleme oranı yüksekse *ve*
-  önceki oturumda sepet bırakmışsa" gibi özellik etkileşimlerini ve doğrusal olmayan eşikleri öğrenebiliyor.
-  Logistic Regression ise her özelliğe tek bir doğrusal ağırlık veriyor.
-- **Model satın alanların %94'ünü yakalıyor ama işaretlediklerinin %16'sı alıyor.** 5m test setinde (232.298 oturum)
-  GBT 41.752 oturumu "alacak" diye işaretledi. Bunların 6.674'ü gerçekten aldı. 7.098 alıcının sadece 424'ü kaçtı.
-  Yani oturumların %18'ine odaklanarak alıcıların %94'üne ulaşılıyor. Rastgele seçimde %18'lik bir kitle
-  alıcıların ancak %18'ini içerirdi.
-- **Accuracy yanıltıcı.** 5m'de GBT'nin accuracy'si %84,7. Hiçbir şey öğrenmeden her oturuma "almaz" diyen tahmin
-  %96,9 alıyor ama tek bir alıcıyı bile bulmuyor. Bu yüzden AUC-PR ve recall raporlandı.
+- **Sonuç şansa bağlı değil.** 5m'de GBT'nin beş turdaki AUC-ROC'u 0,944–0,946, AUC-PR'ı 0,306–0,324. Sapmalar
+  ±0,001 düzeyinde. Kullanıcı bazlı bölmede de aynı skor (0,945) çıktı, yani aynı kullanıcının eğitimde de
+  bulunması sonucu şişirmiyor.
+- **Ağaç modelleri doğrusal modellerden açıkça iyi.** AUC-ROC 0,944–0,945'e karşı 0,905–0,915; AUC-PR 0,30–0,31'e
+  karşı 0,19. Satın alma "sepete ekleme oranı yüksek *ve* önceki oturumda sepet bırakmış" gibi özellik
+  etkileşimleriyle belirleniyor. Ağaçlar bu "ve"leri öğrenebiliyor, LR ve SVM her özelliğe tek bir doğrusal ağırlık veriyor.
+- **GBT en iyi ve RF'den yaklaşık 3 kat hızlı.** RF ile AUC-ROC farkı 0,001, AUC-PR farkı 0,018. RF 100 derin ağaç
+  kurduğu için tur başına 94 sn, GBT 33 sn.
+- **Model satın alanların %94'ünü yakalıyor ama işaretlediklerinin %16'sı alıyor.** 5 turun toplamında GBT 207.144
+  oturumu "alacak" diye işaretledi. Bunların 33.052'si gerçekten aldı. 35.130 alıcının 2.078'i kaçtı. Yani oturumların
+  %18'ine odaklanarak alıcıların %94'üne ulaşılıyor. Rastgele seçimde %18'lik bir kitle alıcıların ancak %18'ini içerirdi.
+- **Accuracy yanıltıcı.** 5m'de GBT'nin accuracy'si %84,8. Hiçbir şey öğrenmeden her oturuma "almaz" diyen tahmin
+  %97,0 alıyor ama tek bir alıcıyı bile bulmuyor. Bu yüzden AUC-PR ve recall raporlandı.
 
-**Satın almayı en çok belirleyen davranışlar** (GBT, 5m, [grafik](reports/ogrenci4/ozellik_onemi.png)):
+**Eşik ve precision-recall dengesi** (GBT, 5m, [tablo](reports/ogrenci4/esik_analizi.csv)):
+
+| Eşik | "Alır" denen | Precision | Recall | F1 |
+|---:|---:|---:|---:|---:|
+| 0,50 | 207.144 | 0,160 | 0,941 | 0,273 |
+| 0,70 | 164.937 | 0,188 | 0,882 | 0,310 |
+| 0,80 | 120.731 | 0,224 | 0,770 | 0,347 |
+| 0,85 | 87.495 | 0,261 | 0,651 | 0,373 |
+| 0,90 | 50.331 | 0,314 | 0,450 | 0,370 |
+
+Eşik yükseldikçe "alır" listesi küçülüyor, precision artıyor, recall düşüyor. Eşiği değiştirmek modeli iyileştirmez,
+sadece eğri üzerinde başka bir nokta seçer. Hangi noktanın seçileceği müdahalenin maliyetine bağlı: ucuz bir
+hatırlatma için 0,5, indirim kuponu gibi pahalı bir müdahale için 0,85 civarı.
+
+**Satın almayı en çok belirleyen davranışlar** (GBT, 5m, 5 turun ortalaması, [grafik](reports/ogrenci4/ozellik_onemi.png)):
 
 | Sıra | Özellik | Önem |
 |---:|---|---:|
-| 1 | `pre_cart_value` – sepete eklenenlerin toplam fiyatı | 0,304 |
-| 2 | `pre_cart_view_ratio` – sepete ekleme / görüntüleme | 0,286 |
-| 3 | `prev_cart_no_buy_sessions` – önceki oturumlarda sepet bırakma | 0,079 |
-| 4 | `pre_net_cart` – sepete ekleme − çıkarma | 0,062 |
-| 5 | `hours_since_prev` – önceki oturumdan bu yana geçen süre | 0,058 |
+| 1 | `pre_cart_value` – sepete eklenenlerin toplam fiyatı | 0,318 |
+| 2 | `pre_cart_view_ratio` – sepete ekleme / görüntüleme | 0,271 |
+| 3 | `prev_cart_no_buy_sessions` – önceki oturumlarda sepet bırakma | 0,087 |
+| 4 | `hours_since_prev` – önceki oturumdan bu yana geçen süre | 0,060 |
+| 5 | `pre_net_cart` – sepete ekleme − çıkarma | 0,059 |
 
 İlk iki özellik birlikte önemin yaklaşık %59'unu taşıyor. İkisi de "sepete ne kadar şey konduğunu" ölçüyor ve
-birbiriyle ilişkili. Bu yüzden önem ikisi arasında boyuta göre farklı paylaşılıyor: 100k'da oran (0,37), 1m'de değer
-(0,45) öne çıkıyor, 5m'de ikisi neredeyse eşit. Tek tek sıralarından çok grup olarak yorumlanmalı.
-`prev_cart_no_buy_sessions` ise üç boyutta da ilk üçte.
+birbiriyle ilişkili; tek tek sıralarından çok grup olarak yorumlanmalı. `prev_cart_no_buy_sessions` üç boyutta da ilk üçte.
 
 ### Neden böyle çıktı?
 
-- **Veri büyüyünce AUC biraz arttı, sonra durdu. Eğitim süresi ise artmaya devam etti.** 100k'da test setinde sadece
-  124 alıcı oturum var. Sonuç gürültülü ve GBT'nin ağaçları az örnekten öğreniyor. 1m'de alıcı sayısı yaklaşık 1.400'e
-  çıkınca GBT AUC-ROC'u 0,906'dan 0,941'e yükseldi. 1m'den 5m'e ise sadece 0,003 arttı: 16 özellikli bir model
-  öğrenebileceği kalıbı 1m'de zaten öğrenmiş. GBT'nin eğitim süresi ise 13,9'dan 25,3 sn'ye çıktı. GBT 50 ağacı
-  sırayla kuruyor ve her ağaç bütün veriyi yeniden tarıyor. Logistic Regression'ın süresi neredeyse sabit (2,5–4,8 sn),
-  çünkü sadece 16 ağırlık öğreniyor ve en fazla 100 iterasyon yapıyor. Bu boyutlarda süreyi verinin kendisi değil,
-  Spark'ın her iterasyondaki sabit iş planlama maliyeti belirliyor.
+- **Precision neden düşük?** Sepet davranışı alıcıyı ayırt etmeye yetmiyor. 5m'de satın alma öncesi sepete hiç ürün
+  koymayan 912.647 oturumun sadece %0,4'ü alıyor; model bunları kolayca eliyor. Ama sepette ürün olan 210.807
+  oturumun da sadece %11,8'i alıyor (Öğrenci 2: sepet terki %87). Sepet tutarı 50–100 olan en iyi grupta bile oran
+  %22. Alıcı ile sepete koyup giden kullanıcının satın alma öncesi hareketleri neredeyse aynı; aradaki fark (fiyat
+  kıyaslama, ödeme gününü bekleme) veride yok.
+- **Dört farklı yöntem aynı tavana çarpıyor.** Ağaç modelleri 0,945'te, doğrusal modeller 0,91 civarında duruyor. Sınır
+  algoritmada değil, 16 özelliğin taşıdığı bilgide. Daha iyisi için yeni bilgi gerekir: ürünün indirimde olması,
+  kullanıcının aynı ürüne daha önce bakması, ürünün genel satış oranı gibi.
 - **AUC-ROC yüksek, AUC-PR düşük.** AUC-ROC, rastgele seçilen bir alıcının rastgele seçilen bir alıcı olmayandan daha
   yüksek skor alma olasılığıdır, ve %97'lik büyük negatif sınıfı doğru sıralamak bu skoru kolayca yükseltir.
   AUC-PR ise sadece pozitif sınıfa bakar. Rastgele model 0,03 alırken GBT 0,31 alıyor, yani yaklaşık 10 kat iyi.
-  Ama precision yine de düşük, çünkü sepete ekleyip almayan çok sayıda oturum (Öğrenci 2: sepet terki %87)
-  davranış olarak alıcılara çok benziyor.
+- **Veri büyüyünce ağaç modelleri iyileşti, doğrusal modeller yerinde saydı.** 100k'da her turun test parçasında
+  sadece ~140 alıcı var; sonuç gürültülü (GBT sapması ±0,011) ve ağaçlar az örnekten öğreniyor. 1m'de GBT AUC-ROC'u
+  0,922'den 0,943'e çıktı, 5m'de 0,945. LR ve SVM 16 ağırlık öğrendiği için 100k'da bile tavanında. Eğitim süresi ise
+  RF'de en hızlı artıyor (3,7 → 94 sn), çünkü 100 derin ağacın her biri bütün veriyi tarıyor. LR'nin süresi neredeyse
+  sabit (2,4–3,6 sn); bu boyutlarda süreyi verinin kendisi değil, Spark'ın her iterasyondaki sabit iş planlama maliyeti
+  belirliyor.
 - **Sızıntılı model neden "başarı" değil?** AUC 0,997, çünkü `n_purchases` hedefin kendisi. Gerçek kullanımda, yani
   kullanıcı sitedeyken, bu bilgi henüz yok. Model canlıya alınınca bu performans tamamen kaybolur.
 
@@ -651,15 +710,16 @@ birbiriyle ilişkili. Bu yüzden önem ikisi arasında boyuta göre farklı payl
 |---|---|
 | Sepete konan değer ve sepete ekleme oranı satın almanın en güçlü işareti | Sepete ekleme yapan ama ödemeye geçmeyen oturumlarda anlık müdahale: ücretsiz kargo eşiği, "sepetin hazır" bildirimi |
 | Önceki oturumda sepet bırakmış olmak 3. sırada | Sepeti terk edenlere sonraki ziyarette sepeti hatırlatmak. Öğrenci 3'ün "sepete ekleyip hiç almayan %17,7" bulgusuyla örtüşüyor |
-| Oturumların %18'i alıcıların %94'ünü içeriyor | Kampanya ve indirim bütçesini yüksek skorlu oturumlara harcamak. Düşük skorlularda indirim, zaten alacak olana verilmiş olmaz |
+| Oturumların %18'i alıcıların %94'ünü içeriyor | Kampanya ve indirim bütçesini yüksek skorlu oturumlara harcamak. Pahalı müdahalede eşik 0,85'e çekilirse "alır" listesi 87 bine iner, isabet %26'ya çıkar |
 
-**Avantaj ve dezavantaj.** Avantajları şunlar: model açıklanabilir (özellik önemi), Spark MLlib ile 5 milyon olaylık
-veride yarım dakikanın altında eğitiliyor, ve aynı `Pipeline` kod değişmeden daha büyük veriye taşınabilir.
-Dezavantajları şunlar: precision düşük, bu yüzden işaretlenen oturumların çoğu almıyor ve müdahale maliyeti düşük
-olmalı (indirim değil hatırlatma gibi). Ürün ve kategori bilgisi kullanılmadı. Satın almayan oturumların öneki
-oturumun tamamı olduğu için uzun oturumlar biraz farklı ölçülüyor; daha gerçekçi bir senaryo, sabit bir anda
-(ör. ilk 10 olay) tahmin yapmak olurdu. Eşik 0,5'te sabit tutuldu; iş hedefine göre (hatırlatma mı, indirim mi)
-ayarlanmalı. Önem skorları ilişki gösterir, nedensellik göstermez; müdahalelerin etkisi A/B testiyle ölçülmelidir.
+**Avantaj ve dezavantaj.** Avantajları şunlar: model açıklanabilir (özellik önemi), sonuç 5-fold ile doğrulandı ve
+şansa bağlı değil, Spark MLlib ile 5 milyon olaylık veride tur başına yarım dakikada eğitiliyor, ve aynı `Pipeline`
+kod değişmeden daha büyük veriye taşınabilir. Dezavantajları şunlar: precision düşük, bu yüzden işaretlenen
+oturumların çoğu almıyor ve müdahale maliyeti düşük olmalı. Ürün ve kategori bilgisi kullanılmadı. Satın almayan
+oturumların öneki oturumun tamamı olduğu için uzun oturumlar biraz farklı ölçülüyor; daha gerçekçi bir senaryo, sabit
+bir anda (ör. ilk 10 olay) tahmin yapmak olurdu. RF ve SVM ayarları değerlendirmeyle aynı parçalarda seçildi; ayarlar
+arasındaki fark küçük olduğu için etkisi ihmal edilebilir ama tam ayrım için iç içe (nested) çapraz doğrulama gerekir.
+Önem skorları ilişki gösterir, nedensellik göstermez; müdahalelerin etkisi A/B testiyle ölçülmelidir.
 
 Süreler macOS 27, Apple M4 (10 çekirdek), 16 GB RAM, Java 17 (Temurin), Python 3.12 ve PySpark 4.3 ortamında,
 `local[*]` ve 6 GB Spark sürücü belleğiyle (`BVA_DRIVER_MEM=6g`) ölçüldü.
