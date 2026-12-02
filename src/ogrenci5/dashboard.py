@@ -63,6 +63,7 @@ def build_html(data: dict[str, Any]) -> str:
         "og3_saat": img_to_data_uri(r / "ogrenci3" / "saat_gun_isi_haritasi.png"),
         "og3_seg": img_to_data_uri(r / "ogrenci3" / "segment_dagilimi.png"),
         "og3_kat": img_to_data_uri(r / "ogrenci3" / "kategori_donusum.png"),
+        "og3_firsat": img_to_data_uri(r / "ogrenci3" / "firsat_urunleri.png"),
         "og4_roc": img_to_data_uri(r / "ogrenci4" / "roc_pr_egrisi.png"),
         "og4_imp": img_to_data_uri(r / "ogrenci4" / "ozellik_onemi.png"),
         "og4_sure": img_to_data_uri(r / "ogrenci4" / "egitim_suresi.png"),
@@ -359,17 +360,24 @@ def build_html(data: dict[str, Any]) -> str:
       <h2>RFM Segment Tablosu (<span class="cur-size">5M</span>)</h2>
       <div id="rfm-table"></div>
     </div>
-    <div class="card">
-      <h2>Kategori Bazlı Dönüşüm (Öğrenci 3)</h2>
-      <img class="chart-img" src="{imgs['og3_kat']}" alt="Kategori Dönüşümü" />
+    <div class="grid-2">
+      <div class="card">
+        <h2>Kategori Bazlı Dönüşüm (Öğrenci 3)</h2>
+        <img class="chart-img" src="{imgs['og3_kat']}" alt="Kategori Dönüşümü" />
+      </div>
+      <div class="card">
+        <h2>Fırsat Ürünleri — Ek Satış Potansiyeli (Öğrenci 3)</h2>
+        <p class="desc">Çok görüntülenip dönüşümü medyanın altında kalan ilk 20 üründe ~7.700 ek satış potansiyeli bulunuyor.</p>
+        <img class="chart-img" src="{imgs['og3_firsat']}" alt="Fırsat Ürünleri" />
+      </div>
     </div>
   </section>
 
   <!-- SEKME 3: MODEL -->
   <section id="tab-model" class="panel">
     <div class="card">
-      <h2>Model Karşılaştırması (<span class="cur-size">5M</span>) — Logistic Regression vs GBT (Öğrenci 4)</h2>
-      <p class="desc">Pozitif sınıf oranı %3 olduğundan accuracy yanıltıcıdır; değerlendirmede AUC-PR, Recall ve Precision öne çıkar. Sızıntılı model yalnızca veri sızıntısı (data leakage) etkisini göstermek içindir.</p>
+      <h2>Model Karşılaştırması (<span class="cur-size">5M</span>) — LR, SVM, Random Forest ve GBT (5-Fold, Öğrenci 4)</h2>
+      <p class="desc">5-fold çapraz doğrulama ortalaması (± standart sapma). Pozitif sınıf oranı %3 olduğundan accuracy yanıltıcıdır; değerlendirmede AUC-PR, Recall ve Precision öne çıkar. Sızıntılı model yalnızca veri sızıntısı (data leakage) etkisini göstermek içindir.</p>
       <div id="model-table"></div>
     </div>
     <div class="grid-2">
@@ -465,7 +473,7 @@ def build_html(data: dict[str, Any]) -> str:
           </tr>
           <tr>
             <td><strong>Öğrenci 4</strong><br/>Tahmin Modeli</td>
-            <td>GBT modeli oturumların %18'ini hedefleyerek gerçek alıcıların %94'ünü yakalıyor (AUC-ROC 0,944; AUC-PR 0,312).</td>
+            <td>5-fold çapraz doğrulamada 4 model içinde GBT (AUC-ROC 0,945; AUC-PR 0,314; Recall %94,1) ve Random Forest (AUC-ROC 0,944) doğrusal modelleri (LR, SVM) geride bırakıyor.</td>
             <td>Düşük maliyetli anlık müdahaleleri (ücretsiz kargo eşiği, sepet uyarısı) yüksek olasılıklı oturumlara yönlendirmek.</td>
           </tr>
           <tr>
@@ -563,13 +571,15 @@ function renderRfmTable() {{
 
 function renderModelTable() {{
   const rows = DATA.modeller.filter(r => r.boyut === currentSize);
-  let html = `<table><thead><tr><th>Model</th><th class="num">AUC-ROC</th><th class="num">AUC-PR</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1</th><th class="num">Accuracy</th><th class="num">Eğitim (sn)</th></tr></thead><tbody>`;
+  let html = `<table><thead><tr><th>Model</th><th class="num">AUC-ROC (± std)</th><th class="num">AUC-PR (± std)</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1</th><th class="num">Accuracy</th><th class="num">Eğitim (sn)</th></tr></thead><tbody>`;
   for (const r of rows) {{
     const isLeak = String(r.model).includes("sizintili");
+    const rocStd = r.auc_roc_std ? ` <span style="font-size:0.75rem;color:var(--muted)">± ${{fmtNum(r.auc_roc_std, 4)}}</span>` : "";
+    const prStd = r.auc_pr_std ? ` <span style="font-size:0.75rem;color:var(--muted)">± ${{fmtNum(r.auc_pr_std, 4)}}</span>` : "";
     html += `<tr>
       <td><strong>${{r.model}}</strong> ${{isLeak ? '<span class="badge badge-warn">Veri Sızıntısı</span>' : ''}}</td>
-      <td class="num">${{fmtNum(r.auc_roc, 4)}}</td>
-      <td class="num">${{fmtNum(r.auc_pr, 4)}}</td>
+      <td class="num">${{fmtNum(r.auc_roc, 4)}}${{rocStd}}</td>
+      <td class="num">${{fmtNum(r.auc_pr, 4)}}${{prStd}}</td>
       <td class="num">${{fmtNum(r.precision, 4)}}</td>
       <td class="num">${{fmtNum(r.recall, 4)}}</td>
       <td class="num">${{fmtNum(r.f1, 4)}}</td>
