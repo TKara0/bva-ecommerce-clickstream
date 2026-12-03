@@ -59,6 +59,8 @@ def build_html(data: dict[str, Any]) -> str:
     r = REPORTS_ROOT
     imgs = {
         "og1_olay": img_to_data_uri(r / "ogrenci1" / "olay_dagilimi.png"),
+        "og1_boyut": img_to_data_uri(r / "ogrenci1" / "format_boyut.png"),
+        "og1_sure": img_to_data_uri(r / "ogrenci1" / "format_sure.png"),
         "og2_sepet": img_to_data_uri(r / "ogrenci2" / "sepet_terki.png"),
         "og3_saat": img_to_data_uri(r / "ogrenci3" / "saat_gun_isi_haritasi.png"),
         "og3_seg": img_to_data_uri(r / "ogrenci3" / "segment_dagilimi.png"),
@@ -296,7 +298,7 @@ def build_html(data: dict[str, Any]) -> str:
 <header>
   <div>
     <h1>Proje 3 — E-Ticaret Müşteri Davranışı Analitiği</h1>
-    <p>Büyük Veri Analitiği · Selçuk Üniversitesi · Tüm Grup Sonuçları (Öğrenci 1–5)</p>
+    <p>Büyük Veri Analitiği · Selçuk Üniversitesi · Sunum Sırasına Göre Öğrenci Bazlı Görünüm (Ö1–Ö5)</p>
   </div>
   <div class="controls">
     <span style="font-size:0.84rem;color:var(--muted);font-weight:600;">Örneklem Boyutu:</span>
@@ -310,17 +312,38 @@ def build_html(data: dict[str, Any]) -> str:
   <!-- KPI Özet Kartları -->
   <div class="kpi-grid" id="kpi-grid"></div>
 
-  <!-- Sekmeler -->
+  <!-- Sekmeler: sunum sırasına göre her öğrencinin bölümü -->
   <div class="tabs">
-    <button class="tab-btn active" data-tab="funnel">1. Huni &amp; Veri Özeti (Ö1–Ö2–Ö5)</button>
-    <button class="tab-btn" data-tab="segment">2. Saat, Kategori &amp; RFM (Ö3)</button>
-    <button class="tab-btn" data-tab="model">3. Satın Alma Modeli (Ö4)</button>
-    <button class="tab-btn" data-tab="perf">4. Pandas vs Spark Performans (Ö5)</button>
-    <button class="tab-btn" data-tab="actions">5. Araştırma Sorusu &amp; Aksiyonlar</button>
+    <button class="tab-btn active" data-tab="ogrenci1">1. Öğrenci 1 — Veri Hazırlama &amp; Format</button>
+    <button class="tab-btn" data-tab="ogrenci2">2. Öğrenci 2 — Oturum &amp; Huni</button>
+    <button class="tab-btn" data-tab="ogrenci3">3. Öğrenci 3 — Ürün, Saat &amp; RFM</button>
+    <button class="tab-btn" data-tab="ogrenci4">4. Öğrenci 4 — Tahmin Modeli</button>
+    <button class="tab-btn" data-tab="ogrenci5">5. Öğrenci 5 — Performans &amp; Dashboard</button>
+    <button class="tab-btn" data-tab="ortak">6. Ortak Sonuç</button>
   </div>
 
-  <!-- SEKME 1: FUNNEL & VERI -->
-  <section id="tab-funnel" class="panel active">
+  <!-- SEKME 1: ÖĞRENCİ 1 — Veri Hazırlama ve Format -->
+  <section id="tab-ogrenci1" class="panel active">
+    <div class="callout">Öğrenci 1: 20,69M satırlık ham verinin temizlenip 100K / 1M / 5M kullanıcı bazlı örneklemlere bölünmesi, aylık olay dağılımı ve CSV–Parquet disk/okuma karşılaştırması.</div>
+    <div class="card">
+      <h2>Aylık Olay Dağılımı — Tam Veri 19,58M Olay (Öğrenci 1)</h2>
+      <img class="chart-img" src="{imgs['og1_olay']}" alt="Aylık Olay Dağılımı" />
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h2>CSV vs Parquet Disk Boyutu (Öğrenci 1)</h2>
+        <img class="chart-img" src="{imgs['og1_boyut']}" alt="CSV vs Parquet Disk Boyutu" />
+      </div>
+      <div class="card">
+        <h2>CSV vs Parquet Okuma Süresi (Öğrenci 1)</h2>
+        <img class="chart-img" src="{imgs['og1_sure']}" alt="CSV vs Parquet Okuma Süresi" />
+      </div>
+    </div>
+  </section>
+
+  <!-- SEKME 2: ÖĞRENCİ 2 — Oturum ve Huni -->
+  <section id="tab-ogrenci2" class="panel">
+    <div class="callout">Öğrenci 2: Ham olaylardan oturumların kurulması, oturum bazlı ile kullanıcı bazlı dönüşüm hunisinin karşılaştırılması ve sepet terki profili.</div>
     <div class="card">
       <h2>Oturum vs Kullanıcı Dönüşüm Hunisi (Öğrenci 2 + Öğrenci 5)</h2>
       <p class="desc">Kullanıcı bazlı örneklem tüm kullanıcı geçmişini koruduğu için dönüşüm oranları 100K, 1M ve 5M boyutlarında istikrarlıdır.</p>
@@ -336,14 +359,11 @@ def build_html(data: dict[str, Any]) -> str:
         <img class="chart-img" src="{imgs['og2_sepet']}" alt="Sepet Terki" />
       </div>
     </div>
-    <div class="card">
-      <h2>Aylık Olay Dağılımı — Tam Veri 19,58M Olay (Öğrenci 1)</h2>
-      <img class="chart-img" src="{imgs['og1_olay']}" alt="Aylık Olay Dağılımı" />
-    </div>
   </section>
 
-  <!-- SEKME 2: URUN, SAAT & RFM -->
-  <section id="tab-segment" class="panel">
+  <!-- SEKME 3: ÖĞRENCİ 3 — Ürün, Saat & RFM -->
+  <section id="tab-ogrenci3" class="panel">
+    <div class="callout">Öğrenci 3: Gün × saat dönüşüm örüntüsü, kategori ve fırsat ürünleri analizi ile RFM müşteri segmentasyonu.</div>
     <div class="grid-2">
       <div class="card">
         <h2>Haftanın Günü × Saat Dönüşüm Isı Haritası (Öğrenci 3)</h2>
@@ -373,8 +393,9 @@ def build_html(data: dict[str, Any]) -> str:
     </div>
   </section>
 
-  <!-- SEKME 3: MODEL -->
-  <section id="tab-model" class="panel">
+  <!-- SEKME 4: ÖĞRENCİ 4 — Tahmin Modeli -->
+  <section id="tab-ogrenci4" class="panel">
+    <div class="callout">Öğrenci 4: Veri sızıntısından arındırılmış oturum satın alma olasılığı tahmini — 5-fold çapraz doğrulama ile Logistic Regression, SVM (LinearSVC), Random Forest ve GBT karşılaştırması.</div>
     <div class="card">
       <h2>Model Karşılaştırması (<span class="cur-size">5M</span>) — LR, SVM, Random Forest ve GBT (5-Fold, Öğrenci 4)</h2>
       <p class="desc">5-fold çapraz doğrulama ortalaması (± standart sapma). Pozitif sınıf oranı %3 olduğundan accuracy yanıltıcıdır; değerlendirmede AUC-PR, Recall ve Precision öne çıkar. Sızıntılı model yalnızca veri sızıntısı (data leakage) etkisini göstermek içindir.</p>
@@ -396,8 +417,9 @@ def build_html(data: dict[str, Any]) -> str:
     </div>
   </section>
 
-  <!-- SEKME 4: PERFORMANS -->
-  <section id="tab-perf" class="panel">
+  <!-- SEKME 5: ÖĞRENCİ 5 — Performans ve Dashboard -->
+  <section id="tab-ogrenci5" class="panel">
+    <div class="callout">Öğrenci 5: Pandas ile PySpark'ın CSV ve Parquet formatlarında 100K / 1M / 5M boyutlarındaki süre, bellek ve throughput karşılaştırması ile kesişme noktası analizi.</div>
     <div class="callout" id="crossover-callout"></div>
     <div class="card">
       <h2>Veri Boyutuna Göre Süre Ölçeklenmesi — Log Ölçek (Öğrenci 5)</h2>
@@ -446,8 +468,9 @@ def build_html(data: dict[str, Any]) -> str:
     </div>
   </section>
 
-  <!-- SEKME 5: AKSIYONLAR -->
-  <section id="tab-actions" class="panel">
+  <!-- SEKME 6: ORTAK SONUÇ -->
+  <section id="tab-ortak" class="panel">
+    <div class="callout">Ortak kapanış: Araştırma sorusuna ("Büyük clickstream verisinden satışa dönüşümü artıracak hangi bilgiler çıkarılabilir?") beş öğrencinin bulgularını birleştiren ortak cevap ve iş aksiyonları.</div>
     <div class="card">
       <h2>Araştırma Sorusuna Ortak Cevap</h2>
       <p class="desc"><strong>Soru:</strong> Büyük clickstream verisinden satışa dönüşümü artıracak hangi bilgiler çıkarılabilir?</p>
